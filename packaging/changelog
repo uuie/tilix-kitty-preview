@@ -1,0 +1,12 @@
+tilix-kitty-preview (0.84.0-2+preview2) resolute; urgency=medium
+
+  * Give the preview its own GNOME Dock and X11 window identity.
+  * Build the private library from the pinned Ubuntu source in CI.
+
+ -- uuie <1949569+uuie@users.noreply.github.com>  Thu, 03 Dec 2026 04:00:00 +0000
+
+tilix-kitty-preview (0.84.0-2+preview1) resolute; urgency=medium
+
+  * Package the tested single-image Herdr renderer with an opt-in launcher.
+
+ -- Local build <root@localhost.localdomain>  Thu, 03 Dec 2026 00:00:00 +0000

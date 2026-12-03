@@ -1,0 +1,6 @@
+#!/bin/sh
+app_id=com.gexperts.Tilix.ImagePreview
+exec /lib64/ld-linux-x86-64.so.2 \
+    --library-path /opt/tilix-kitty-preview/lib \
+    /usr/bin/tilix --new-process --group=ImagePreview \
+    --name="$app_id" --class="$app_id" "$@"

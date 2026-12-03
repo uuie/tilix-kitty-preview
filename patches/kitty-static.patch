@@ -1,0 +1,302 @@
+--- a/src/parser-string.hh
++++ b/src/parser-string.hh
+@@ -69,11 +69,13 @@
+  *
+  * Returns: %true if the string has capacity for at least one more character
+  */
+-static inline bool vte_seq_string_ensure_capacity(vte_seq_string_t* str) noexcept
++static inline bool vte_seq_string_ensure_capacity(vte_seq_string_t* str, unsigned limit) noexcept
+ {
++        if (str->len >= limit)
++                return false;
+         if (str->len < str->capacity)
+                 return true;
+-        if (str->capacity >= VTE_SEQ_STRING_MAX_CAPACITY)
++        if (str->capacity >= limit)
+                 return false;
+ 
+         str->capacity *= 2;
+@@ -91,9 +93,10 @@
+  * Returns: %true if the character was appended
+  */
+ static inline bool vte_seq_string_push(vte_seq_string_t* str,
+-                                       uint32_t c) noexcept
++                                       uint32_t c,
++                                       unsigned limit = VTE_SEQ_STRING_MAX_CAPACITY) noexcept
+ {
+-        if (!vte_seq_string_ensure_capacity(str))
++        if (!vte_seq_string_ensure_capacity(str, limit))
+                 return false;
+ 
+         str->buf[str->len++] = c;
+--- a/src/parser.hh
++++ b/src/parser.hh
+@@ -363,6 +363,7 @@
+         DCS_PARAM,        /* DCS parameters */
+         DCS_INT,          /* intermediate DCS characters */
+         DCS_PASS,         /* DCS data passthrough */
++        APC_STRING,
+         OSC_STRING,       /* parsing OSC sequence */
+         ST_IGNORE,        /* unimplemented seq; ignore until ST */
+         SCI,              /* single character introducer sequence was started */
+@@ -414,8 +415,9 @@
+                         return VTE_TRANSITION(raw, GROUND, action_execute);
+                 case 0x98:                /* SOS */
+                 case 0x9e:                /* PM */
++                        return VTE_TRANSITION(raw, ST_IGNORE, action_st_ignore_start);
+                 case 0x9f:                /* APC */
+-                        return VTE_TRANSITION(raw, ST_IGNORE, action_st_ignore_start);
++                        return VTE_TRANSITION(raw, APC_STRING, action_osc_start);
+                         // FIXMEchpe shouldn't this use action_clear?
+                 case 0x90:                /* DCS */
+                         return VTE_TRANSITION(raw, DCS_ENTRY, action_dcs_start);
+@@ -521,6 +523,9 @@
+                                 case 0x5d: // ESC ]
+                                 case 0x9d: // OSC
+                                         return VTE_TRANSITION(raw, GROUND, action_osc_dispatch);
++                                case 0x5f: // ESC _
++                                case 0x9f: // APC
++                                        return VTE_TRANSITION(raw, GROUND, action_apc_dispatch);
+                                 case 0: // ignore
+                                         return VTE_TRANSITION(raw, GROUND, action_ignore);
+                                 }
+@@ -557,8 +562,9 @@
+                                 return VTE_TRANSITION(raw, OSC_STRING, action_osc_start);
+                         case 0x58:                /* 'X' */
+                         case 0x5e:                /* '^' */
++                                return VTE_TRANSITION(raw, ST_IGNORE, action_st_ignore_start);
+                         case 0x5f:                /* '_' */
+-                                return VTE_TRANSITION(raw, ST_IGNORE, action_st_ignore_start);
++                                return VTE_TRANSITION(raw, APC_STRING, action_osc_start);
+                         case 0x9c:                /* ST */
+                                 return VTE_TRANSITION(raw, GROUND, action_execute);
+                         }
+@@ -740,6 +746,15 @@
+                         }
+ 
+                         return action_dcs_collect(raw);
++                case APC_STRING:
++                        if (raw == 0x1b)
++                                return VTE_TRANSITION_NO_ACTION(raw, ST_ESC);
++                        if (raw == 0x9c)
++                                return VTE_TRANSITION(raw, GROUND, action_apc_dispatch);
++                        if (raw < 0x20 || raw > 0x7e ||
++                            !vte_seq_string_push(&m_seq.arg_str, raw, 8192))
++                                return VTE_TRANSITION(raw, ST_IGNORE, action_st_ignore_start);
++                        return VTE_SEQ_NONE;
+                 case OSC_STRING:
+                         switch (raw) {
+                         case 0x00 ... 0x06:        /* C0 \ { BEL, ESC } */
+@@ -1092,6 +1107,16 @@
+                 return VTE_SEQ_NONE;
+         }
+ 
++        inline int action_apc_dispatch(uint32_t raw) noexcept
++        {
++                if (!check_matching_controls(m_seq.introducer, raw))
++                        return VTE_SEQ_IGNORE;
++                m_seq.type = VTE_SEQ_APC;
++                m_seq.command = VTE_CMD_NONE;
++                m_seq.st = raw;
++                return VTE_SEQ_APC;
++        }
++
+         inline int action_osc_dispatch(uint32_t raw) noexcept
+         {
+                 /* m_seq is cleared during OSC_START state, thus there's no need
+--- a/src/vteinternal.hh
++++ b/src/vteinternal.hh
+@@ -40,6 +40,7 @@
+ #include "clipboard-gtk.hh"
+ #if VTE_GTK == 3
+ # include "drawing-cairo.hh"
++# include "research-kitty-image.hh"
+ #elif VTE_GTK == 4
+ # include "drawing-gsk.hh"
+ #endif
+@@ -352,6 +353,9 @@
+ 
+         vte::terminal::Tabstops m_tabstops{};
+ 
++#if VTE_GTK == 3
++        tilix_study::KittyImage m_study_image;
++#endif
+         vte::parser::Parser m_parser; /* control sequence state machine */
+ 
+         vte::terminal::modes::ECMA m_modes_ecma{};
+--- a/src/vte.cc
++++ b/src/vte.cc
+@@ -4235,6 +4235,12 @@
+                                 break;
+                         }
+ 
++#if VTE_GTK == 3
++                        case VTE_SEQ_APC:
++                                m_study_image.handle(seq.string(), m_screen, m_screen->cursor.row, m_screen->cursor.col);
++                                invalidate_all();
++                                break;
++#endif
+                         case VTE_SEQ_NONE:
+                         case VTE_SEQ_IGNORE:
+                                 break;
+@@ -9981,6 +9987,9 @@
+         if (region != nullptr)
+                 draw(region.get());
+ 
++        if (m_study_image.where.screen == m_screen)
++                m_study_image.paint(cr, m_cell_width, m_cell_height, row_to_pixel(m_study_image.where.row));
++
+         m_draw.untranslate();
+         m_draw.set_cairo(nullptr);
+ }
+--- /dev/null
++++ b/src/research-kitty-image.hh
+@@ -0,0 +1,148 @@
++// Isolated rendering experiment. Handles one static inline image and placement per widget.
++#pragma once
++
++#include <gtk/gtk.h>
++#include <zlib.h>
++#include <algorithm>
++#include <array>
++#include <charconv>
++#include <memory>
++#include <string>
++#include <string_view>
++#include <vector>
++
++namespace tilix_study {
++
++struct Controls {
++        std::array<std::string_view, 128> fields{};
++
++        explicit Controls(std::string_view list) {
++                while (!list.empty()) {
++                        auto comma = list.find(',');
++                        auto item = list.substr(0, comma);
++                        if (item.size() >= 3 && item[1] == '=' && static_cast<unsigned char>(item[0]) < fields.size())
++                                fields[static_cast<unsigned char>(item[0])] = item.substr(2);
++                        if (comma == list.npos) break;
++                        list.remove_prefix(comma + 1);
++                }
++        }
++        int number(char key, int fallback = 0) const {
++                auto value = fields[key];
++                if (value.empty()) return fallback;
++                int result{};
++                auto parsed = std::from_chars(value.data(), value.data() + value.size(), result);
++                return parsed.ec == std::errc() && parsed.ptr == value.data() + value.size() ? result : -1;
++        }
++};
++
++struct Placement {
++        void const* screen{};
++        long row{}, col{};
++        int src_x{}, src_y{}, src_w{}, src_h{}, cols{}, rows{}, off_x{}, off_y{}, id{};
++};
++
++struct Upload {
++        int width{}, height{}, format{}, id{};
++        bool display{}, compressed{}, active{};
++        std::vector<unsigned char> bytes;
++};
++
++struct PixbufDeleter {
++        void operator()(GdkPixbuf* pixbuf) const { g_object_unref(pixbuf); }
++};
++
++struct KittyImage {
++        static constexpr std::size_t max_bytes = 16 * 1024 * 1024;
++        Upload pending;
++        std::unique_ptr<GdkPixbuf, PixbufDeleter> raster;
++        int image_id{};
++        Placement where{};
++
++        void place(Controls const& control, void const* screen, long row, long col) {
++                if (!raster || control.number('i', image_id) != image_id) return;
++                where = {screen, row, col, control.number('x'), control.number('y'),
++                         control.number('w'),control.number('h'),control.number('c'),
++                         control.number('r'),control.number('X'),control.number('Y'),control.number('p')};
++        }
++
++        void handle(std::u32string_view sequence, void const* screen, long row, long col) {
++                if (sequence.empty() || sequence.front() != U'G') return;
++                std::string text(sequence.begin()+1, sequence.end());
++                auto message = std::string_view(text);
++                auto sep = message.find(';');
++                Controls control(message.substr(0, sep));
++                auto action = control.fields['a'];
++                if (action == "d") {
++                        auto which = control.fields['d'];
++                        if (which == "a" || which == "A" || control.number('i', image_id) == image_id) {
++                                if (!control.number('p') || control.number('p') == where.id) where = {};
++                                if (which == "I" || which == "A") raster.reset();
++                        }
++                        return;
++                }
++                if (action == "p") { place(control, screen, row, col); return; }
++                if (action == "t" || action == "T") {
++                        pending = {};
++                        if ((!control.fields['t'].empty() && control.fields['t'] != "d") ||
++                            (!control.fields['o'].empty() && control.fields['o'] != "z")) return;
++                        pending.format = control.number('f', 32);
++                        pending.width = control.number('s');
++                        pending.height = control.number('v');
++                        if ((pending.format != 24 && pending.format != 32) ||
++                            pending.width <= 0 || pending.height <= 0 ||
++                            static_cast<std::size_t>(pending.width) > max_bytes / (pending.format/8) / pending.height) return;
++                        pending.id = control.number('i');
++                        pending.display = action == "T";
++                        pending.compressed = control.fields['o'] == "z";
++                        pending.active = true;
++                } else if (!action.empty()) {
++                        return;
++                }
++                if (!pending.active || sep == message.npos) return;
++                gsize count{};
++                auto chunk = g_base64_decode(text.c_str()+sep+1, &count);
++                if (count > max_bytes - pending.bytes.size()) { g_free(chunk); pending = {}; return; }
++                if (count) pending.bytes.insert(pending.bytes.end(), chunk, chunk + count);
++                g_free(chunk);
++                if (control.number('m') == 1) return;
++                pending.active = false;
++                auto expected = static_cast<std::size_t>(pending.width) * pending.height * (pending.format/8);
++                if (pending.compressed) {
++                        std::vector<unsigned char> data(expected);
++                        uLongf length = expected;
++                        if (uncompress(data.data(), &length, pending.bytes.data(), pending.bytes.size()) != Z_OK || length != expected) return;
++                        pending.bytes.swap(data);
++                }
++                if (pending.bytes.size() != expected) return;
++                auto bytes = g_bytes_new(pending.bytes.data(), expected);
++                raster.reset(gdk_pixbuf_new_from_bytes(bytes, GDK_COLORSPACE_RGB, pending.format == 32, 8,
++                                                       pending.width, pending.height, pending.width * (pending.format/8)));
++                g_bytes_unref(bytes);
++                image_id = pending.id;
++                where = {};
++                if (pending.display) place(control, screen, row, col);
++                pending = {};
++        }
++
++        void paint(cairo_t* cr, int cell_width, int cell_height, int y) const {
++                if (!raster || !where.screen) return;
++                int width = gdk_pixbuf_get_width(raster.get()), height = gdk_pixbuf_get_height(raster.get());
++                if (where.src_x < 0 || where.src_x >= width || where.src_y < 0 || where.src_y >= height) return;
++                int sw = std::min(width - where.src_x, where.src_w > 0 ? where.src_w : width);
++                int sh = std::min(height - where.src_y, where.src_h > 0 ? where.src_h : height);
++                double dw = where.cols > 0 ? double(where.cols) * cell_width : sw;
++                double dh = where.rows > 0 ? double(where.rows) * cell_height : sh;
++                if (dw <= 0 || dh <= 0) return;
++                cairo_save(cr);
++                cairo_translate(cr, double(where.col) * cell_width + where.off_x, y + double(where.off_y));
++                cairo_rectangle(cr, 0, 0, dw, dh);
++                cairo_clip(cr);
++                cairo_scale(cr, dw / sw, dh / sh);
++                gdk_cairo_set_source_pixbuf(cr, raster.get(), -where.src_x, -where.src_y);
++                cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_NEAREST);
++                cairo_paint(cr);
++                cairo_restore(cr);
++        }
++};
++
++} // namespace tilix_study

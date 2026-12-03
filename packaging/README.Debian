@@ -1,0 +1,40 @@
+Tilix image preview for Ubuntu 26.04 amd64
+==========================================
+
+Run tilix-kitty-preview or choose "Tilix (Image Preview)" from the applications
+menu. The launcher starts a new process of /usr/bin/tilix and the glibc loader
+loads the private GTK 3 VTE from /opt/tilix-kitty-preview/lib for that process.
+Other launchers and child processes use their usual library search paths.
+Both editions of Tilix use the user's existing Tilix preferences.
+For the GNOME Dock, pin the “Tilix (Image Preview)” application. Its desktop
+ID and window class are com.gexperts.Tilix.ImagePreview. If you pinned the
+ordinary Tilix icon, unpin it and pin the image preview from the app grid.
+
+With Herdr on PATH, the following command opens a named session for trying
+the Codex CLI image sidebar. It can also be run from an existing Herdr shell.
+
+    env -u HERDR_ENV tilix-kitty-preview -e herdr --session tilix-image-preview
+
+The validated workflow is opening a local PNG from Codex CLI through Herdr.
+The library handles one static image and one placement per terminal widget.
+Multiple simultaneous images, general Kitty clients, and HTML page layout
+are outside this preview. Runtime verification used Tilix 1.9.6, Herdr 0.9.5,
+and Codex CLI 0.173.0. Rebuild against the distribution source and retest
+after VTE updates. Ubuntu updates the stock VTE independently of this package.
+
+The following command removes the preview launcher and private library.
+
+    sudo apt remove tilix-kitty-preview
+
+Matching Ubuntu and upstream sources and the local patch are in source/.
+To rebuild the library in an Ubuntu 26.04 amd64 build environment with the
+build dependencies of vte2.91 installed, run the following from this directory.
+
+    (cd source && sha256sum -c SHA256SUMS)
+    dpkg-source --no-check -x source/vte2.91_0.84.0-2.dsc /tmp/tilix-preview-vte
+    patch --fuzz=0 -d /tmp/tilix-preview-vte -p1 < source/kitty-static.patch
+    meson setup /tmp/tilix-preview-build /tmp/tilix-preview-vte \
+      --prefix=/usr --buildtype=plain -Doptimization=1 -Ddebug=false \
+      -Dgtk3=true -Dgtk4=false -Dapp=false -Dgir=false \
+      -Dvapi=false -Ddocs=false -Dglade=false -Dcpp_link_args=-lz
+    ninja -C /tmp/tilix-preview-build src/libvte-2.91.so.0.8400.0

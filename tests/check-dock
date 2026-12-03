@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+runtime=$(mktemp -d)
+trap 'rm -rf -- "$runtime"' EXIT
+unset DISPLAY XDG_SESSION_ID
+export XDG_RUNTIME_DIR="$runtime" XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=GNOME
+export WAYLAND_DISPLAY=gnome-shell-test-display GDK_BACKEND=wayland
+export SHELL_BACKGROUND_IMAGE="$tests/../docs/images/stock.png"
+timeout 60 dbus-run-session -- gnome-shell-test-tool --headless \
+    --extra-filter=com.gexperts.Tilix.ImagePreview "$tests/gnome-dock.js"

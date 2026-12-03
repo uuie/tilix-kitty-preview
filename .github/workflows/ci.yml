@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare Ubuntu 26.04
+        run: docker build -t tilix-kitty-preview-build .
+      - name: Build the private VTE and Debian package
+        run: |
+          mkdir -p dist
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "$PWD:/src:ro" -v "$PWD/dist:/out" \
+            tilix-kitty-preview-build ./packaging/build-deb /out
+      - name: Install, launch the desktop entry, compare pixels and uninstall
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out:ro" \
+            tilix-kitty-preview-build ./tests/check-package /out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tilix-kitty-preview-ubuntu-26.04-amd64
+          path: |
+            dist/*.deb
+            dist/*.deb.sha256
+          if-no-files-found: error

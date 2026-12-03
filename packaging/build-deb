@@ -1,0 +1,47 @@
+#!/bin/sh
+set -eu
+umask 022
+
+packaging=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+repo=$(dirname -- "$packaging")
+output=${1:-"$repo/dist"}
+mkdir -p -- "$output"
+output=$(CDPATH= cd -- "$output" && pwd -P)
+name=tilix-kitty-preview
+if [ "$(dpkg --print-architecture)" != amd64 ]; then
+    echo "This launcher requires Ubuntu amd64." >&2
+    exit 1
+fi
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+mkdir debian
+cp "$packaging/control" "$packaging/changelog" debian/
+SOURCE_DATE_EPOCH=$(dpkg-parsechangelog -STimestamp)
+export SOURCE_DATE_EPOCH
+
+(cd "$repo/upstream" && sha256sum -c SHA256SUMS)
+dpkg-source --no-check -x "$repo/upstream/vte2.91_0.84.0-2.dsc" vte
+patch --batch --fuzz=0 -d vte -p1 < "$repo/patches/kitty-static.patch"
+meson setup build vte --prefix=/usr --buildtype=plain -Doptimization=1 -Ddebug=false \
+    -Dgtk3=true -Dgtk4=false -Dapp=false -Dgir=false -Dvapi=false -Ddocs=false \
+    -Dglade=false -Dcpp_link_args=-lz
+ninja -C build -j"${JOBS:-3}" src/libvte-2.91.so.0.8400.0
+
+stage=$work/debian/$name
+doc=$stage/usr/share/doc/$name
+mkdir -p "$stage/DEBIAN" "$doc/source"
+install -D -m 644 build/src/libvte-2.91.so.0.8400.0 "$stage/opt/$name/lib/libvte-2.91.so.0"
+install -D -m 755 "$packaging/$name" "$stage/usr/bin/$name"
+desktop=com.gexperts.Tilix.ImagePreview.desktop
+install -D -m 644 "$packaging/$desktop" "$stage/usr/share/applications/$desktop"
+install -m 644 "$packaging/README.Debian" "$repo/upstream/copyright" "$doc/"
+install -m 644 "$repo/upstream/"*.dsc "$repo/upstream/"*.tar.xz "$repo/upstream/SHA256SUMS" \
+    "$repo/patches/kitty-static.patch" "$repo/LICENSE" "$repo/LICENSES/GPL-3.0.txt" "$doc/source/"
+gzip -n -9 -c "$packaging/changelog" > "$doc/changelog.Debian.gz"
+dpkg-shlibdeps -Tdebian/substvars -e"$stage/opt/$name/lib/libvte-2.91.so.0"
+dpkg-gencontrol -p"$name" -P"$stage"
+(cd "$stage" && find opt usr -type f -print0 | LC_ALL=C sort -z | xargs -0 md5sum) > "$stage/DEBIAN/md5sums"
+deb=${name}_$(dpkg-parsechangelog -SVersion)_amd64.deb
+dpkg-deb --build --root-owner-group "$stage" "$output/$deb"
+(cd "$output" && sha256sum "$deb" > "$deb.sha256")

@@ -1,0 +1,15 @@
+Source: tilix-kitty-preview
+Section: x11
+Priority: optional
+Maintainer: uuie <1949569+uuie@users.noreply.github.com>
+Homepage: https://github.com/uuie/tilix-kitty-preview
+Standards-Version: 4.7.3
+Rules-Requires-Root: no
+
+Package: tilix-kitty-preview
+Architecture: amd64
+Depends: tilix, gsettings-desktop-schemas, libharfbuzz-gobject0, ${shlibs:Depends}
+Description: Open a separate Tilix window with static image preview
+ Starts the Ubuntu Tilix executable with a private GTK 3 VTE library.
+ The preview handles a single static image as sent by Herdr to the
+ terminal, including the Codex CLI file sidebar.

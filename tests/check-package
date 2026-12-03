@@ -1,0 +1,30 @@
+#!/bin/sh
+set -eu
+name=tilix-kitty-preview
+if [ ! -f /.dockerenv ] || [ "$(id -u)" != 0 ] || [ -e "/usr/bin/$name" ]; then
+    echo "Run this in a fresh disposable Docker container as root." >&2
+    exit 1
+fi
+cd "${1:-/out}"
+set -- ./tilix-kitty-preview_*_amd64.deb
+test "$#" -eq 1
+sha256sum -c "$1.sha256"
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+sha256sum /usr/bin/tilix /usr/lib/x86_64-linux-gnu/libvte-2.91.so.0 \
+    /usr/share/applications/com.gexperts.Tilix.desktop > "$scratch/stock.sha256"
+apt-get -y --no-install-recommends \
+    -o "Dpkg::Options::=--path-include=/usr/share/doc/$name" \
+    -o "Dpkg::Options::=--path-include=/usr/share/doc/$name/*" install "$1"
+test -z "$(dpkg -V "$name")"
+desktop-file-validate /usr/share/applications/com.gexperts.Tilix.ImagePreview.desktop
+sha256sum -c "$scratch/stock.sha256"
+export HOME="$scratch" XDG_CONFIG_HOME="$scratch/config" XDG_RUNTIME_DIR="$scratch/runtime"
+export GSETTINGS_BACKEND=keyfile GDK_BACKEND=x11
+mkdir -m 700 "$XDG_RUNTIME_DIR"
+xvfb-run -a -s '-screen 0 1024x720x24' dbus-run-session -- /usr/bin/python3 /src/tests/graphics.py
+apt-get -y remove "$name"
+test ! -e "/usr/bin/$name"
+test ! -e "/opt/$name/lib/libvte-2.91.so.0"
+test ! -e /usr/share/applications/com.gexperts.Tilix.ImagePreview.desktop
+sha256sum -c "$scratch/stock.sha256"

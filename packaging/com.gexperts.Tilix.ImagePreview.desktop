@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Tilix (Image Preview)
+Name[zh_CN]=Tilix 图像预览
+Comment=Open a separate Tilix window with static image support
+Comment[zh_CN]=打开支持静态图片的独立 Tilix 窗口
+TryExec=/usr/bin/tilix-kitty-preview
+Exec=/usr/bin/tilix-kitty-preview
+Icon=com.gexperts.Tilix
+StartupWMClass=com.gexperts.Tilix.ImagePreview
+Terminal=false
+DBusActivatable=false
+Categories=System;TerminalEmulator;
