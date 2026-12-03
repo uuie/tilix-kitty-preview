@@ -1,8 +1,19 @@
 #!/bin/sh
 set -eu
 tests=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
-runtime=$(mktemp -d)
-trap 'rm -rf -- "$runtime"' EXIT
+runtime=$(mktemp -d "${XDG_RUNTIME_DIR:?}/tilix-dock.XXXXXX")
+cleanup() {
+    # Desktop portals release their FUSE mounts just after the test bus exits.
+    for attempt in 1 2 3 4 5 6 7 8 9 10; do
+        if ! grep -Fq " $runtime/" /proc/self/mountinfo; then
+            rm -rf --one-file-system -- "$runtime"
+            return
+        fi
+        sleep 0.2
+    done
+    echo "Desktop services still use $runtime; leaving it for session cleanup." >&2
+}
+trap cleanup EXIT
 unset DISPLAY XDG_SESSION_ID
 export XDG_RUNTIME_DIR="$runtime" XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=GNOME
 export WAYLAND_DISPLAY=gnome-shell-test-display GDK_BACKEND=wayland
