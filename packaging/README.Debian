@@ -1,5 +1,5 @@
-Tilix image preview for Ubuntu 26.04 amd64
-==========================================
+Tilix image preview for Ubuntu LTS amd64
+========================================
 
 Run tilix-kitty-preview or choose "Tilix (Image Preview)" from the applications
 menu. The launcher starts a new process of /usr/bin/tilix and the glibc loader
@@ -26,15 +26,23 @@ The following command removes the preview launcher and private library.
 
     sudo apt remove tilix-kitty-preview
 
-Matching Ubuntu and upstream sources and the local patch are in source/.
-To rebuild the library in an Ubuntu 26.04 amd64 build environment with the
-build dependencies of vte2.91 installed, run the following from this directory.
+Choose the matching package for Ubuntu 22.04, 24.04 or 26.04. After an Ubuntu
+release upgrade, install the package for the new release.
+
+The matching distro sources and both patches are in source/. To rebuild the
+library on the same Ubuntu release with the dependencies from the project's
+Dockerfile installed, run the following from this directory.
 
     (cd source && sha256sum -c SHA256SUMS)
-    dpkg-source --no-check -x source/vte2.91_0.84.0-2.dsc /tmp/tilix-preview-vte
-    patch --fuzz=0 -d /tmp/tilix-preview-vte -p1 < source/kitty-static.patch
-    meson setup /tmp/tilix-preview-build /tmp/tilix-preview-vte \
+    . /etc/os-release
+    work=$(mktemp -d)
+    dpkg-source --no-check -x source/*.dsc "$work/vte"
+    patch --fuzz=0 -d "$work/vte" -p1 < source/kitty-static.patch
+    patch --fuzz=0 -d "$work/vte" -p1 < "source/$VERSION_CODENAME.patch"
+    set --
+    if [ "$VERSION_CODENAME" = resolute ]; then set -- -Dapp=false; fi
+    meson setup "$work/build" "$work/vte" \
       --prefix=/usr --buildtype=plain -Doptimization=1 -Ddebug=false \
-      -Dgtk3=true -Dgtk4=false -Dapp=false -Dgir=false \
-      -Dvapi=false -Ddocs=false -Dglade=false -Dcpp_link_args=-lz
-    ninja -C /tmp/tilix-preview-build src/libvte-2.91.so.0.8400.0
+      -Dgtk3=true -Dgtk4=false -Dgir=false -Dvapi=false -Ddocs=false \
+      -Dglade=false -Dcpp_link_args=-lz "$@"
+    meson compile -C "$work/build" vte-2.91:shared_library

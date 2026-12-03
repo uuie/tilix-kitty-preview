@@ -1,0 +1,40 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Publish the packages tested on the tagged commit
+        shell: bash
+        run: |
+          run_id=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --event push \
+            --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -z "$run_id" ]; then
+            echo "Wait for branch CI on $GITHUB_SHA to pass, then rerun this release job." >&2
+            exit 1
+          fi
+          gh run download "$run_id" --pattern 'tilix-kitty-preview-ubuntu-*-amd64' --dir artifacts
+          mkdir release
+          for ubuntu in 22.04 24.04 26.04; do
+            name=tilix-kitty-preview-ubuntu-$ubuntu-amd64
+            file=artifacts/$name/$name.deb
+            (cd "artifacts/$name" && sha256sum -c "$name.deb.sha256")
+            test "$(dpkg-deb -f "$file" Version)" = "${GITHUB_REF_NAME#v}+ubuntu$ubuntu"
+            cp "$file" release/
+          done
+          (cd release && sha256sum *.deb > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "Tilix image preview $GITHUB_REF_NAME" \
+            --notes "Download the amd64 package matching your Ubuntu release. 下载与你的 Ubuntu 版本对应的 amd64 软件包。 [English](https://github.com/$GH_REPO/blob/$GITHUB_SHA/README.md) · [简体中文](https://github.com/$GH_REPO/blob/$GITHUB_SHA/README.zh-CN.md) · [CI](https://github.com/$GH_REPO/actions/runs/$run_id)" \
+            release/*.deb release/SHA256SUMS

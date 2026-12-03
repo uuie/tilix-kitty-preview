@@ -1,3 +1,10 @@
+tilix-kitty-preview (1.0.0) jammy noble resolute; urgency=medium
+
+  * Build an isolated preview for Ubuntu 22.04, 24.04 and 26.04 amd64
+    using each release's GTK 3 VTE source.
+
+ -- uuie <1949569+uuie@users.noreply.github.com>  Thu, 03 Dec 2026 05:40:00 +0000
+
 tilix-kitty-preview (0.84.0-2+preview2) resolute; urgency=medium
 
   * Give the preview its own GNOME Dock and X11 window identity.

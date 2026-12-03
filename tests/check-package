@@ -6,16 +6,21 @@ if [ ! -f /.dockerenv ] || [ "$(id -u)" != 0 ] || [ -e "/usr/bin/$name" ]; then
     exit 1
 fi
 cd "${1:-/out}"
-set -- ./tilix-kitty-preview_*_amd64.deb
-test "$#" -eq 1
-sha256sum -c "$1.sha256"
+. /etc/os-release
+deb=./$name-ubuntu-$VERSION_ID-amd64.deb
+sha256sum -c "$deb.sha256"
+test "$(dpkg-deb -f "$deb" Package)" = "$name"
+case "$(dpkg-deb -f "$deb" Version)" in
+    *"+ubuntu$VERSION_ID") ;;
+    *) echo "Package version does not match Ubuntu $VERSION_ID" >&2; exit 1 ;;
+esac
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 sha256sum /usr/bin/tilix /usr/lib/x86_64-linux-gnu/libvte-2.91.so.0 \
     /usr/share/applications/com.gexperts.Tilix.desktop > "$scratch/stock.sha256"
 apt-get -y --no-install-recommends \
     -o "Dpkg::Options::=--path-include=/usr/share/doc/$name" \
-    -o "Dpkg::Options::=--path-include=/usr/share/doc/$name/*" install "$1"
+    -o "Dpkg::Options::=--path-include=/usr/share/doc/$name/*" install "$deb"
 test -z "$(dpkg -V "$name")"
 desktop-file-validate /usr/share/applications/com.gexperts.Tilix.ImagePreview.desktop
 sha256sum -c "$scratch/stock.sha256"

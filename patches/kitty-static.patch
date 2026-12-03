@@ -29,91 +29,8 @@
                  return false;
  
          str->buf[str->len++] = c;
---- a/src/parser.hh
-+++ b/src/parser.hh
-@@ -363,6 +363,7 @@
-         DCS_PARAM,        /* DCS parameters */
-         DCS_INT,          /* intermediate DCS characters */
-         DCS_PASS,         /* DCS data passthrough */
-+        APC_STRING,
-         OSC_STRING,       /* parsing OSC sequence */
-         ST_IGNORE,        /* unimplemented seq; ignore until ST */
-         SCI,              /* single character introducer sequence was started */
-@@ -414,8 +415,9 @@
-                         return VTE_TRANSITION(raw, GROUND, action_execute);
-                 case 0x98:                /* SOS */
-                 case 0x9e:                /* PM */
-+                        return VTE_TRANSITION(raw, ST_IGNORE, action_st_ignore_start);
-                 case 0x9f:                /* APC */
--                        return VTE_TRANSITION(raw, ST_IGNORE, action_st_ignore_start);
-+                        return VTE_TRANSITION(raw, APC_STRING, action_osc_start);
-                         // FIXMEchpe shouldn't this use action_clear?
-                 case 0x90:                /* DCS */
-                         return VTE_TRANSITION(raw, DCS_ENTRY, action_dcs_start);
-@@ -521,6 +523,9 @@
-                                 case 0x5d: // ESC ]
-                                 case 0x9d: // OSC
-                                         return VTE_TRANSITION(raw, GROUND, action_osc_dispatch);
-+                                case 0x5f: // ESC _
-+                                case 0x9f: // APC
-+                                        return VTE_TRANSITION(raw, GROUND, action_apc_dispatch);
-                                 case 0: // ignore
-                                         return VTE_TRANSITION(raw, GROUND, action_ignore);
-                                 }
-@@ -557,8 +562,9 @@
-                                 return VTE_TRANSITION(raw, OSC_STRING, action_osc_start);
-                         case 0x58:                /* 'X' */
-                         case 0x5e:                /* '^' */
-+                                return VTE_TRANSITION(raw, ST_IGNORE, action_st_ignore_start);
-                         case 0x5f:                /* '_' */
--                                return VTE_TRANSITION(raw, ST_IGNORE, action_st_ignore_start);
-+                                return VTE_TRANSITION(raw, APC_STRING, action_osc_start);
-                         case 0x9c:                /* ST */
-                                 return VTE_TRANSITION(raw, GROUND, action_execute);
-                         }
-@@ -740,6 +746,15 @@
-                         }
- 
-                         return action_dcs_collect(raw);
-+                case APC_STRING:
-+                        if (raw == 0x1b)
-+                                return VTE_TRANSITION_NO_ACTION(raw, ST_ESC);
-+                        if (raw == 0x9c)
-+                                return VTE_TRANSITION(raw, GROUND, action_apc_dispatch);
-+                        if (raw < 0x20 || raw > 0x7e ||
-+                            !vte_seq_string_push(&m_seq.arg_str, raw, 8192))
-+                                return VTE_TRANSITION(raw, ST_IGNORE, action_st_ignore_start);
-+                        return VTE_SEQ_NONE;
-                 case OSC_STRING:
-                         switch (raw) {
-                         case 0x00 ... 0x06:        /* C0 \ { BEL, ESC } */
-@@ -1092,6 +1107,16 @@
-                 return VTE_SEQ_NONE;
-         }
- 
-+        inline int action_apc_dispatch(uint32_t raw) noexcept
-+        {
-+                if (!check_matching_controls(m_seq.introducer, raw))
-+                        return VTE_SEQ_IGNORE;
-+                m_seq.type = VTE_SEQ_APC;
-+                m_seq.command = VTE_CMD_NONE;
-+                m_seq.st = raw;
-+                return VTE_SEQ_APC;
-+        }
-+
-         inline int action_osc_dispatch(uint32_t raw) noexcept
-         {
-                 /* m_seq is cleared during OSC_START state, thus there's no need
 --- a/src/vteinternal.hh
 +++ b/src/vteinternal.hh
-@@ -40,6 +40,7 @@
- #include "clipboard-gtk.hh"
- #if VTE_GTK == 3
- # include "drawing-cairo.hh"
-+# include "research-kitty-image.hh"
- #elif VTE_GTK == 4
- # include "drawing-gsk.hh"
- #endif
 @@ -352,6 +353,9 @@
  
          vte::terminal::Tabstops m_tabstops{};
@@ -124,31 +41,6 @@
          vte::parser::Parser m_parser; /* control sequence state machine */
  
          vte::terminal::modes::ECMA m_modes_ecma{};
---- a/src/vte.cc
-+++ b/src/vte.cc
-@@ -4235,6 +4235,12 @@
-                                 break;
-                         }
- 
-+#if VTE_GTK == 3
-+                        case VTE_SEQ_APC:
-+                                m_study_image.handle(seq.string(), m_screen, m_screen->cursor.row, m_screen->cursor.col);
-+                                invalidate_all();
-+                                break;
-+#endif
-                         case VTE_SEQ_NONE:
-                         case VTE_SEQ_IGNORE:
-                                 break;
-@@ -9981,6 +9987,9 @@
-         if (region != nullptr)
-                 draw(region.get());
- 
-+        if (m_study_image.where.screen == m_screen)
-+                m_study_image.paint(cr, m_cell_width, m_cell_height, row_to_pixel(m_study_image.where.row));
-+
-         m_draw.untranslate();
-         m_draw.set_cairo(nullptr);
- }
 --- /dev/null
 +++ b/src/research-kitty-image.hh
 @@ -0,0 +1,148 @@

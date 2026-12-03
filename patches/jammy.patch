@@ -1,0 +1,138 @@
+--- a/src/parser.cc
++++ b/src/parser.cc
+@@ -515,6 +515,7 @@
+         STATE_GROUND,           /* initial state and ground */
+         STATE_DCS_PASS_ESC,     /* ESC after DCS which may be ESC \ aka C0 ST */
+         STATE_OSC_STRING_ESC,   /* ESC after OSC which may be ESC \ aka C0 ST */
++        STATE_APC_STRING_ESC,
+         STATE_ESC,              /* ESC sequence was started */
+         STATE_ESC_INT,          /* intermediate escape characters */
+         STATE_CSI_ENTRY,        /* starting CSI sequence */
+@@ -527,6 +528,7 @@
+         STATE_DCS_PASS,         /* DCS data passthrough */
+         STATE_DCS_IGNORE,       /* DCS error; ignore this DCS sequence */
+         STATE_OSC_STRING,       /* parsing OSC sequence */
++        STATE_APC_STRING,
+         STATE_ST_IGNORE,        /* unimplemented seq; ignore until ST */
+         STATE_SCI,              /* single character introducer sequence was started */
+ 
+@@ -949,6 +951,18 @@
+         parser->seq.command = vte_parse_host_csi(&parser->seq);
+ 
+         return parser->seq.type;
++}
++
++static int
++parser_apc(vte_parser_t* parser,
++           uint32_t raw)
++{
++        if (!parser_check_matching_controls(parser->seq.introducer, raw))
++                return VTE_SEQ_IGNORE;
++        parser->seq.type = VTE_SEQ_APC;
++        parser->seq.command = VTE_CMD_NONE;
++        parser->seq.st = raw;
++        return VTE_SEQ_APC;
+ }
+ 
+ static int
+@@ -1024,6 +1038,7 @@
+ #define ACTION_DCS_CONSUME parser_dcs_consume
+ #define ACTION_DCS_COLLECT parser_dcs_collect
+ #define ACTION_DCS_DISPATCH parser_dcs
++#define ACTION_APC_DISPATCH parser_apc
+ #define ACTION_OSC_START parser_osc_start
+ #define ACTION_OSC_COLLECT parser_osc_collect
+ #define ACTION_OSC_DISPATCH parser_osc
+@@ -1050,12 +1065,15 @@
+                                      ACTION_PRINT);
+ 
+         case STATE_DCS_PASS_ESC:
++        case STATE_APC_STRING_ESC:
+         case STATE_OSC_STRING_ESC:
+                 if (raw == 0x5c /* '\' */) {
+                         switch (parser->state) {
+                         case STATE_DCS_PASS_ESC:
+                                 return parser_transition(parser, raw, STATE_GROUND,
+                                                          ACTION_DCS_DISPATCH);
++                        case STATE_APC_STRING_ESC:
++                                return parser_transition(parser, raw, STATE_GROUND, ACTION_APC_DISPATCH);
+                         case STATE_OSC_STRING_ESC:
+                                 return parser_transition(parser, raw, STATE_GROUND,
+                                                          ACTION_OSC_DISPATCH);
+@@ -1101,8 +1119,9 @@
+                                                  ACTION_OSC_START);
+                 case 0x58:                /* 'X' */
+                 case 0x5e:                /* '^' */
++                        return parser_transition_no_action(parser, raw, STATE_ST_IGNORE);
+                 case 0x5f:                /* '_' */
+-                        return parser_transition_no_action(parser, raw, STATE_ST_IGNORE);
++                        return parser_transition(parser, raw, STATE_APC_STRING, ACTION_OSC_START);
+                 case 0x9c:                /* ST */
+                         return parser_transition(parser, raw, STATE_GROUND,
+                                                  ACTION_IGNORE);
+@@ -1358,6 +1377,15 @@
+                 }
+ 
+                 return parser_nop(parser, raw);
++        case STATE_APC_STRING:
++                if (raw == 0x1b)
++                        return parser_transition_no_action(parser, raw, STATE_APC_STRING_ESC);
++                if (raw == 0x9c)
++                        return parser_transition(parser, raw, STATE_GROUND, ACTION_APC_DISPATCH);
++                if (raw < 0x20 || raw > 0x7e ||
++                    !vte_seq_string_push(&parser->seq.arg_str, raw, 8192))
++                        return parser_transition_no_action(parser, raw, STATE_ST_IGNORE);
++                return VTE_SEQ_NONE;
+         case STATE_OSC_STRING:
+                 switch (raw) {
+                 case 0x00 ... 0x06:        /* C0 \ { BEL, ESC } */
+@@ -1439,8 +1467,9 @@
+                                          STATE_GROUND, ACTION_EXECUTE);
+         case 0x98:                /* SOS */
+         case 0x9e:                /* PM */
++                return parser_transition_no_action(parser, raw, STATE_ST_IGNORE);
+         case 0x9f:                /* APC */
+-                return parser_transition_no_action(parser, raw, STATE_ST_IGNORE);
++                return parser_transition(parser, raw, STATE_APC_STRING, ACTION_OSC_START);
+                 // FIXMEchpe shouldn't this use ACTION_CLEAR?
+         case 0x90:                /* DCS */
+                 return parser_transition(parser, raw,
+--- a/src/vteinternal.hh
++++ b/src/vteinternal.hh
+@@ -36,6 +36,9 @@
+ #include "debug.h"
+ #include "clipboard-gtk.hh"
+ #include "drawing-cairo.hh"
++#if VTE_GTK == 3
++# include "research-kitty-image.hh"
++#endif
+ #include "vtedefines.hh"
+ #include "vtetypes.hh"
+ #include "reaper.hh"
+--- a/src/vte.cc
++++ b/src/vte.cc
+@@ -3597,6 +3597,12 @@
+                                 break;
+                         }
+ 
++#if VTE_GTK == 3
++                        case VTE_SEQ_APC:
++                                m_study_image.handle(seq.string(), m_screen, m_screen->cursor.row, m_screen->cursor.col);
++                                invalidate_all();
++                                break;
++#endif
+                         case VTE_SEQ_NONE:
+                         case VTE_SEQ_IGNORE:
+                                 break;
+@@ -9181,6 +9187,11 @@
+ 
+ 	paint_cursor();
+ 
++#if VTE_GTK == 3
++        if (m_study_image.where.screen == m_screen)
++                m_study_image.paint(cr, m_cell_width, m_cell_height, row_to_pixel(m_study_image.where.row));
++#endif
++
+ 	cairo_restore(cr);
+ 
+ 	/* Done with various structures. */
